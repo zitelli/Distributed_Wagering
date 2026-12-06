@@ -1,0 +1,66 @@
+services:
+  postgres:
+    image: postgres:15
+    environment:
+      POSTGRES_USER: wager
+      POSTGRES_PASSWORD: wager
+      POSTGRES_DB: wager_db
+    ports: ["5432:5432"]
+    volumes: ["pgdata:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U wager"]
+      interval: 5s
+      retries: 5
+
+  localstack-init:
+    image: amazon/aws-cli
+    depends_on:
+      localstack:
+        condition: service_healthy
+    environment:
+      AWS_ACCESS_KEY_ID: test
+      AWS_SECRET_ACCESS_KEY: test
+      AWS_DEFAULT_REGION: us-east-1
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        set -e
+        aws --endpoint-url=http://localstack:4566 sqs create-queue \
+          --queue-name wager-transactions.fifo \
+          --attributes FifoQueue=true,ContentBasedDeduplication=false
+        aws --endpoint-url=http://localstack:4566 sqs create-queue \
+          --queue-name wager-transactions-dlq.fifo \
+          --attributes FifoQueue=true
+        aws --endpoint-url=http://localstack:4566 sqs create-queue \
+          --queue-name wager-events.fifo \
+          --attributes FifoQueue=true,ContentBasedDeduplication=false
+        echo 'SQS queues ready'
+    restart: "no"
+
+  localstack:
+    image: localstack/localstack:latest # or 4.14.0 if you are pinning
+    container_name: wager-localstack
+    ports:
+      - "4566:4566"
+    environment:
+      SERVICES: sqs
+      DEBUG: 1
+      # ⬇️ Change this line (or remove it entirely)
+      DATA_DIR: /var/lib/localstack
+      LOCALSTACK_AUTH_TOKEN: ${LOCALSTACK_AUTH_TOKEN}
+    volumes:
+      # ⬇️ Change the mount target to the new data directory
+      - localstack_data:/var/lib/localstack
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - python3 -c "import socket,sys; s=socket.socket(); s.settimeout(2); sys.exit(0 if s.connect_ex(('127.0.0.1',4566))==0 else 1)"
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_period: 60s
+
+volumes:
+  pgdata:
+  localstack_data:
